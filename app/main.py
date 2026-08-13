@@ -510,13 +510,18 @@ async def send_campaign(campaign_id: int, webinar_id: Optional[int] = None):
 # Serves Static Frontend
 # -------------------------------------------------------------
 
+# Resolve static directory dynamically relative to this file (app/main.py)
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+STATIC_DIR = os.path.join(BASE_DIR, "static")
+
 # Route to serve main index file for root path
 @app.get("/")
 async def read_index():
-    index_path = "/home/edsu-dev/Documents/dev/python/webinar-flow/app/static/index.html"
+    index_path = os.path.join(STATIC_DIR, "index.html")
     if os.path.exists(index_path):
         return FileResponse(index_path)
     return {"message": "Web interface static folder is loading..."}
 
 # Mount static folder
-app.mount("/", StaticFiles(directory="/home/edsu-dev/Documents/dev/python/webinar-flow/app/static"), name="static")
+app.mount("/", StaticFiles(directory=STATIC_DIR), name="static")
+
