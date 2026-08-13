@@ -1,0 +1,42 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Environment files (sensitive credentials)
+.env
+.env*
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# Project local SQLite database and journals
+app/webinars.db
+app/webinars.db-journal
+*.db
+*.sqlite
+*.sqlite3
+
+# IDE / Editor settings
+.vscode/
+.idea/
+*.swp
+*.swo
+.project
+.pydevproject
+
+# OS metadata
+.DS_Store
+Thumbs.db
+
+# Logs and runtime artifacts
+*.log
+pip-log.txt
+.pytest_cache/
+.coverage
+htmlcov/
+
+agent-files
