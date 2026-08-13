@@ -1,21 +1,56 @@
-import sqlite3
+import psycopg2
+from psycopg2.extras import RealDictCursor
+from dotenv import load_dotenv
 import json
 import os
 from typing import List, Dict, Any, Optional
 
-DB_PATH = os.path.join(os.path.dirname(__file__), "webinars.db")
+load_dotenv()
+
+DATABASE_URL = os.getenv("DATABASE_URL", "")
+
+class PostgresConnectionWrapper:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def execute(self, sql: str, params: tuple = ()):
+        # Auto-translate SQLite placeholders "?" to PostgreSQL "%s"
+        sql = sql.replace('?', '%s')
+        cur = self.conn.cursor(cursor_factory=RealDictCursor)
+        cur.execute(sql, params)
+        return cur
+
+    def commit(self):
+        self.conn.commit()
+
+    def rollback(self):
+        self.conn.rollback()
+
+    def close(self):
+        self.conn.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        if exc_type:
+            self.conn.rollback()
+        else:
+            self.conn.commit()
+        self.conn.close()
 
 def get_db_connection():
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    return conn
+    if not DATABASE_URL:
+        raise ValueError("DATABASE_URL environment variable is not set.")
+    conn = psycopg2.connect(DATABASE_URL)
+    return PostgresConnectionWrapper(conn)
 
 def init_db():
-    """Initializes the SQLite database and creates tables if they don't exist."""
+    """Initializes the PostgreSQL database and creates tables if they don't exist."""
     with get_db_connection() as conn:
         conn.execute("""
             CREATE TABLE IF NOT EXISTS webinars (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                id SERIAL PRIMARY KEY,
                 title TEXT NOT NULL,
                 transcript_text TEXT,
                 big_idea TEXT,
@@ -38,7 +73,6 @@ def init_db():
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
-        conn.commit()
 
 def get_all_webinars() -> List[Dict[str, Any]]:
     """Retrieves all webinars (basic info only for listing)."""
@@ -98,7 +132,7 @@ def create_webinar(
                 sign_off_name, episode_number, google_meet_link, episode_date_time,
                 email_subject, email_body_markdown, template_id, list_ids, campaign_id,
                 campaign_status, quotes, video_recommendations, current_stage
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
             """,
             (
                 title,
@@ -122,8 +156,8 @@ def create_webinar(
                 current_stage
             )
         )
-        conn.commit()
-        return cursor.lastrowid
+        row = cursor.fetchone()
+        return row['id'] if isinstance(row, dict) else row[0]
 
 def update_webinar(webinar_id: int, updates: Dict[str, Any]) -> bool:
     """Updates fields of an existing webinar."""
@@ -158,12 +192,10 @@ def update_webinar(webinar_id: int, updates: Dict[str, Any]) -> bool:
     
     with get_db_connection() as conn:
         cursor = conn.execute(query, tuple(params))
-        conn.commit()
         return cursor.rowcount > 0
 
 def delete_webinar(webinar_id: int) -> bool:
     """Deletes a webinar from the database."""
     with get_db_connection() as conn:
         cursor = conn.execute("DELETE FROM webinars WHERE id = ?", (webinar_id,))
-        conn.commit()
         return cursor.rowcount > 0
