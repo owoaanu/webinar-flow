@@ -100,7 +100,7 @@ def parse_subtitles(content: str) -> List[Dict[str, Any]]:
 def verify_quote(quote: str, segments: List[Dict[str, Any]], threshold: float = 85.0) -> Dict[str, Any]:
     """
     Verifies if a proposed quote is verbatim in the transcript segments.
-    Uses sliding window to identify matched segments and timestamps.
+    Uses fast exact substring span matching, falling back to sliding window fuzzy search.
     
     Returns:
         {
@@ -123,23 +123,58 @@ def verify_quote(quote: str, segments: List[Dict[str, Any]], threshold: float = 
             "end_time": None
         }
 
-    # 1. Quick Check: Is it an exact substring in the combined transcript?
-    full_transcript = " ".join([seg["text"] for seg in segments])
-    cleaned_full_transcript = clean_text(full_transcript)
+    # Pre-clean segments once to avoid thousands of repeated regex operations
+    cleaned_segs = [clean_text(seg.get("text", "")) for seg in segments]
     
-    exact_match = cleaned_quote in cleaned_full_transcript
+    # Track segment character spans in the joined text
+    seg_spans = []
+    current_pos = 0
+    for s_txt in cleaned_segs:
+        start_char = current_pos
+        end_char = current_pos + len(s_txt)
+        seg_spans.append((start_char, end_char))
+        current_pos = end_char + 1  # account for joining space
+        
+    cleaned_full_transcript = " ".join(cleaned_segs)
     
-    # 2. Sliding Window search to find exact timestamps and text context
+    # 1. Fast Path: Exact Substring Match in the unified transcript
+    idx = cleaned_full_transcript.find(cleaned_quote)
+    if idx != -1:
+        match_end = idx + len(cleaned_quote)
+        start_seg_idx = 0
+        end_seg_idx = len(segments) - 1
+        
+        # Locate matching start segment
+        for s_idx, (s_char, e_char) in enumerate(seg_spans):
+            if s_char <= idx <= e_char or (s_idx < len(seg_spans) - 1 and e_char < idx < seg_spans[s_idx + 1][0]):
+                start_seg_idx = s_idx
+                break
+                
+        # Locate matching end segment
+        for s_idx, (s_char, e_char) in enumerate(seg_spans):
+            if s_char <= match_end <= e_char:
+                end_seg_idx = s_idx
+                break
+            elif match_end < s_char:
+                end_seg_idx = max(start_seg_idx, s_idx - 1)
+                break
+                
+        matched_text = " ".join([segments[k]["text"] for k in range(start_seg_idx, end_seg_idx + 1)])
+        return {
+            "quote": quote,
+            "verbatim": True,
+            "score": 100.0,
+            "matched_text": matched_text,
+            "start_time": segments[start_seg_idx]["start"],
+            "end_time": segments[end_seg_idx]["end"]
+        }
+
+    # 2. Sliding Window fuzzy search with length-based candidate pruning
     best_score = 0.0
     best_start_idx = 0
     best_end_idx = 0
     best_matched_text = ""
-    
-    # Estimate window size (number of words in quote)
-    quote_word_count = len(cleaned_quote.split())
-    
-    # We will slide a window of segments.
-    # A single quote could span 1 to 5 segments usually.
+    quote_len = len(cleaned_quote)
     max_window_size = min(10, len(segments))
     
     for i in range(len(segments)):
@@ -147,47 +182,35 @@ def verify_quote(quote: str, segments: List[Dict[str, Any]], threshold: float = 
             if i + w > len(segments):
                 break
                 
-            window_segs = segments[i:i+w]
-            window_text = " ".join([s["text"] for s in window_segs])
-            cleaned_window_text = clean_text(window_text)
+            window_clean = " ".join(cleaned_segs[i:i + w])
+            w_len = len(window_clean)
             
-            # Simple ratio comparison
-            score = fuzz.ratio(cleaned_quote, cleaned_window_text)
-            
-            # Token set ratio handles subsets well if the quote is slightly shorter than the segment
-            token_score = fuzz.token_set_ratio(cleaned_quote, cleaned_window_text)
-            
-            # Combine scores to get a robust match metric
-            # If the quote is fully contained inside the window, token_set_ratio is 100.
-            # But we also want to make sure the lengths align, so ratio helps penalize oversized windows.
+            # Prune windows that are far too short or far too long
+            if w_len < quote_len * 0.5 or w_len > quote_len * 1.6:
+                continue
+                
+            score = fuzz.ratio(cleaned_quote, window_clean)
+            token_score = fuzz.token_set_ratio(cleaned_quote, window_clean)
             final_score = (score * 0.4) + (token_score * 0.6)
             
-            if exact_match and (cleaned_quote in cleaned_window_text):
-                # Boost score to 100 if we found the exact substring match
-                final_score = 100.0
-                
             if final_score > best_score:
                 best_score = final_score
                 best_start_idx = i
                 best_end_idx = i + w - 1
-                best_matched_text = window_text
+                best_matched_text = " ".join([segments[k]["text"] for k in range(i, i + w)])
                 
-            if final_score == 100.0:
-                # Can stop early for perfect matches
+            if best_score >= 98.0:
                 break
-        if best_score == 100.0:
+        if best_score >= 98.0:
             break
             
     is_verbatim = best_score >= threshold
-    
-    start_time = segments[best_start_idx]["start"]
-    end_time = segments[best_end_idx]["end"]
     
     return {
         "quote": quote,
         "verbatim": is_verbatim,
         "score": round(best_score, 1),
         "matched_text": best_matched_text,
-        "start_time": start_time,
-        "end_time": end_time
+        "start_time": segments[best_start_idx]["start"] if segments else None,
+        "end_time": segments[best_end_idx]["end"] if segments else None
     }

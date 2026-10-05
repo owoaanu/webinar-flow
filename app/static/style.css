@@ -1745,3 +1745,274 @@ select option {
     gap: 0.5rem;
 }
 
+/* -------------------------------------------------------------
+   QUOTE TEMPLATE STUDIO & BATCH EXPORT
+   ------------------------------------------------------------- */
+.quotes-batch-bar {
+    border-left: 3px solid var(--gold-500);
+}
+
+.styled-checkbox {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 18px;
+    height: 18px;
+    border: 2px solid var(--border-color-strong);
+    border-radius: 4px;
+    background: rgba(0, 0, 0, 0.25);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    transition: var(--transition-smooth);
+    margin: 0;
+}
+.styled-checkbox:hover {
+    border-color: var(--gold-500);
+}
+.styled-checkbox:checked {
+    background: var(--gold-500);
+    border-color: var(--gold-500);
+}
+.styled-checkbox:checked::after {
+    content: "";
+    display: block;
+    width: 4px;
+    height: 8px;
+    border: solid #241A08;
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
+    position: absolute;
+    top: 2px;
+}
+
+.quote-card {
+    transition: var(--transition-smooth);
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+}
+.quote-card.selected {
+    border-color: var(--gold-500);
+    box-shadow: 0 0 0 1px var(--gold-500), 0 4px 20px -2px rgba(197, 160, 89, 0.25);
+}
+
+.quote-card-top-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 0.5rem;
+    z-index: 2;
+}
+
+.quote-card-bottom-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-top: 0.75rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border-color);
+    z-index: 2;
+}
+
+/* Modal: Quote Studio Card */
+.quote-studio-modal-card {
+    max-width: 1120px;
+    width: 95vw;
+    max-height: 92vh;
+    border-color: rgba(197, 160, 89, 0.35);
+    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6);
+}
+
+.quote-studio-body {
+    display: grid;
+    grid-template-columns: minmax(340px, 1fr) minmax(320px, 440px);
+    gap: 1.5rem;
+    padding: 1.5rem;
+    overflow-y: auto;
+    max-height: calc(92vh - 145px);
+}
+
+@media (max-width: 860px) {
+    .quote-studio-body {
+        grid-template-columns: 1fr;
+    }
+}
+
+.quote-studio-preview-col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+}
+
+.studio-canvas-wrapper {
+    width: 100%;
+    max-width: 480px;
+    aspect-ratio: 1 / 1;
+    border-radius: var(--border-radius);
+    border: 1px solid var(--border-color-strong);
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
+    overflow: hidden;
+    background: #0d2117;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.studio-canvas-wrapper canvas {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: block;
+}
+
+.studio-canvas-caption {
+    width: 100%;
+    max-width: 480px;
+}
+
+.quote-studio-controls-col {
+    display: flex;
+    flex-direction: column;
+    gap: 1.15rem;
+}
+
+.control-group {
+    background: rgba(0, 0, 0, 0.18);
+    border: 1px solid var(--border-color);
+    border-radius: var(--border-radius);
+    padding: 1rem;
+}
+
+.control-label {
+    font-family: var(--font-heading);
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--text-main);
+    margin-bottom: 0.6rem;
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.studio-textarea {
+    width: 100%;
+    background: var(--input-bg);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    color: var(--text-main);
+    font-family: var(--font-body);
+    font-size: 0.88rem;
+    line-height: 1.5;
+    padding: 0.75rem;
+    resize: vertical;
+    transition: var(--transition-smooth);
+}
+.studio-textarea:focus {
+    outline: none;
+    border-color: var(--gold-500);
+    box-shadow: 0 0 0 2px rgba(197, 160, 89, 0.15);
+}
+
+.studio-slider {
+    width: 100%;
+    accent-color: var(--gold-500);
+    cursor: pointer;
+}
+
+.formatting-btn-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+}
+
+.btn-group {
+    display: inline-flex;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    overflow: hidden;
+}
+
+.btn-format {
+    background: var(--card-bg);
+    border: none;
+    color: var(--text-dimmed);
+    padding: 0.4rem 0.65rem;
+    cursor: pointer;
+    transition: var(--transition-smooth);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.95rem;
+}
+.btn-format:hover {
+    color: var(--text-main);
+    background: rgba(197, 160, 89, 0.12);
+}
+.btn-format.active {
+    background: var(--gold-500);
+    color: #241A08;
+    font-weight: 600;
+}
+
+.studio-select, .studio-input {
+    background: var(--input-bg);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    color: var(--text-main);
+    font-family: var(--font-body);
+    font-size: 0.85rem;
+    padding: 0.45rem 0.65rem;
+    width: 100%;
+    transition: var(--transition-smooth);
+}
+.studio-select:focus, .studio-input:focus {
+    outline: none;
+    border-color: var(--gold-500);
+}
+
+.grid-2-col {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+}
+
+.quote-nav-controls {
+    background: rgba(0, 0, 0, 0.25);
+    border: 1px solid var(--border-color);
+    border-radius: 20px;
+    padding: 0.15rem 0.4rem;
+}
+
+.quote-counter-badge {
+    font-family: var(--font-heading);
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--gold-500);
+    padding: 0 0.4rem;
+}
+
+.btn-tiny {
+    background: rgba(197, 160, 89, 0.15);
+    border: 1px solid rgba(197, 160, 89, 0.3);
+    color: var(--gold-400);
+    border-radius: 4px;
+    padding: 0.15rem 0.5rem;
+    font-size: 0.75rem;
+    font-family: var(--font-heading);
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    transition: var(--transition-smooth);
+}
+.btn-tiny:hover {
+    background: var(--gold-500);
+    color: #241A08;
+}
+

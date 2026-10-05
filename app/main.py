@@ -1,4 +1,7 @@
 import os
+import re
+import socket
+import asyncio
 import markdown
 import datetime
 from typing import List, Dict, Any, Optional
@@ -9,9 +12,23 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from dotenv import load_dotenv
 
+# Prioritize IPv4 socket resolution to prevent Linux IPv6 handshake deadlocks
+_orig_getaddrinfo = socket.getaddrinfo
+def _ipv4_first_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+    try:
+        if family == 0 or family == socket.AF_UNSPEC:
+            res = _orig_getaddrinfo(host, port, socket.AF_INET, type, proto, flags)
+            if res:
+                return res
+    except Exception:
+        pass
+    return _orig_getaddrinfo(host, port, family, type, proto, flags)
+
+socket.getaddrinfo = _ipv4_first_getaddrinfo
+
 # Import services
 from app.services.verifier import parse_subtitles, verify_quote
-from app.services.gemini import GeminiClient
+from app.services.gemini import GeminiClient, normalize_video_recommendation
 from app.services.listmonk import ListmonkClient
 from app.db import init_db, get_all_webinars, get_webinar, create_webinar, update_webinar, delete_webinar
 
@@ -38,9 +55,26 @@ gemini_client = GeminiClient()
 listmonk_client = ListmonkClient()
 
 
+import asyncio
+
 @app.on_event("startup")
-def startup_event():
+async def startup_event():
     init_db()
+    # Pre-warm connection pool and pre-fetch Listmonk metadata in background
+    async def _warmup():
+        try:
+            get_all_webinars()
+            await listmonk_client.test_connection()
+            await listmonk_client.get_lists()
+            await listmonk_client.get_templates()
+        except Exception as e:
+            print(f"Background warmup notice: {e}")
+    asyncio.create_task(_warmup())
+
+
+@app.on_event("shutdown")
+async def shutdown_event():
+    await listmonk_client.close()
 
 
 # -------------------------------------------------------------
@@ -49,11 +83,11 @@ def startup_event():
 
 class GenerateRequest(BaseModel):
     webinar_id: Optional[int] = None
-    transcript_text: str
+    transcript_text: Optional[str] = ""
     big_idea: str
     action_focus: str
     clarification_answers: List[str]
-    sign_off_name: str
+    sign_off_name: Optional[str] = "Dr. Mayaki"
     episode_number: Optional[str] = "7"
     google_meet_link: Optional[str] = "https://meet.google.com/oyk-qxzx-jys"
     episode_date_time: Optional[str] = "Tuesday, August 11th, 2026 at 8:00 PM WAT / 3 pm EST"
@@ -61,7 +95,7 @@ class GenerateRequest(BaseModel):
 
 class CampaignCreateRequest(BaseModel):
     webinar_id: Optional[int] = None
-    name: str
+    name: Optional[str] = None
     subject: str
     body_markdown: str
     list_ids: List[int]
@@ -70,7 +104,8 @@ class CampaignCreateRequest(BaseModel):
 
 
 class TestCampaignRequest(BaseModel):
-    emails: List[str]
+    email: Optional[str] = None
+    emails: Optional[List[str]] = None
 
 
 class WebinarCreateRequest(BaseModel):
@@ -131,7 +166,7 @@ async def get_lists():
         lists = await listmonk_client.get_lists()
         return {"lists": lists}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to fetch Listmonk lists: {str(e)}")
+        return {"lists": [], "warning": f"Listmonk unreachable: {str(e)}"}
 
 
 @app.get("/api/templates")
@@ -141,7 +176,7 @@ async def get_templates():
         templates = await listmonk_client.get_templates()
         return {"templates": templates}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to fetch Listmonk templates: {str(e)}")
+        return {"templates": [], "warning": f"Listmonk unreachable: {str(e)}"}
 
 
 @app.get("/api/templates/{template_id}")
@@ -223,7 +258,14 @@ async def delete_webinar_record(webinar_id: int):
 
 
 @app.post("/api/pre-analyze")
-async def pre_analyze(file: UploadFile = File(...)):
+@app.post("/api/webinars/upload")
+async def pre_analyze(
+    file: UploadFile = File(...),
+    episode_number: Optional[str] = Form("7"),
+    sign_off_name: Optional[str] = Form("Dr. Mayaki"),
+    google_meet_link: Optional[str] = Form(""),
+    episode_date_time: Optional[str] = Form("")
+):
     """
     Step 1: Uploads subtitle file, parses it, runs Gemini pre-analysis,
     saves the newly created webinar in SQLite, and returns pre-analysis + webinar_id.
@@ -252,6 +294,10 @@ async def pre_analyze(file: UploadFile = File(...)):
             big_idea=pre_analysis_result.big_idea,
             action_focus=pre_analysis_result.action_focus_suggestion,
             questions=pre_analysis_result.questions,
+            sign_off_name=sign_off_name or "Dr. Mayaki",
+            episode_number=episode_number or "7",
+            google_meet_link=google_meet_link or "",
+            episode_date_time=episode_date_time or "",
             current_stage="clarify"
         )
         
@@ -263,7 +309,9 @@ async def pre_analyze(file: UploadFile = File(...)):
             "big_idea": pre_analysis_result.big_idea,
             "context_clues": pre_analysis_result.context_clues,
             "action_focus_suggestion": pre_analysis_result.action_focus_suggestion,
-            "questions": pre_analysis_result.questions
+            "questions": pre_analysis_result.questions,
+            "episode_number": episode_number,
+            "sign_off_name": sign_off_name
         }
     except HTTPException as he:
         raise he
@@ -272,6 +320,7 @@ async def pre_analyze(file: UploadFile = File(...)):
 
 
 @app.post("/api/generate")
+@app.post("/api/webinars/generate")
 async def generate_content(req: GenerateRequest):
     """
     Step 2: Takes user choices and clarification answers,
@@ -279,8 +328,14 @@ async def generate_content(req: GenerateRequest):
     Runs quotes through deterministic validation, saves data to SQLite, and returns verified outputs.
     """
     try:
-        segments = parse_subtitles(req.transcript_text)
-        full_text = " ".join([seg["text"] for seg in segments])
+        transcript = req.transcript_text or ""
+        if not transcript.strip() and req.webinar_id:
+            w = get_webinar(req.webinar_id)
+            if w and w.get("transcript_text"):
+                transcript = w["transcript_text"]
+
+        segments = parse_subtitles(transcript)
+        full_text = " ".join([seg["text"] for seg in segments]) if segments else transcript
         
         # Generate raw artifacts via Gemini
         generated = await gemini_client.run_generation(
@@ -288,19 +343,19 @@ async def generate_content(req: GenerateRequest):
             big_idea=req.big_idea,
             action_focus=req.action_focus,
             clarification_answers=req.clarification_answers,
-            sign_off_name=req.sign_off_name,
-            episode_number=req.episode_number,
-            google_meet_link=req.google_meet_link,
-            episode_date_time=req.episode_date_time
+            sign_off_name=req.sign_off_name or "Dr. Mayaki",
+            episode_number=req.episode_number or "7",
+            google_meet_link=req.google_meet_link or "",
+            episode_date_time=req.episode_date_time or ""
         )
         
-        # Deterministically verify candidate quotes
-        verified_quotes = []
-        for quote in generated.candidate_quotes:
-            res = verify_quote(quote, segments)
-            verified_quotes.append(res)
+        # Deterministically verify candidate quotes in a worker thread
+        def _verify_all():
+            return [verify_quote(quote, segments) for quote in generated.candidate_quotes]
+
+        verified_quotes = await asyncio.to_thread(_verify_all)
             
-        video_recs = [rec.model_dump() for rec in generated.video_recommendations]
+        video_recs = [normalize_video_recommendation(rec) for rec in generated.video_recommendations]
         
         # Update SQLite DB webinar details
         if req.webinar_id:
@@ -320,7 +375,9 @@ async def generate_content(req: GenerateRequest):
             }
             update_webinar(req.webinar_id, updates)
             
+        latest_webinar = get_webinar(req.webinar_id) if req.webinar_id else None
         return {
+            "webinar": latest_webinar,
             "email_subject": generated.email_subject,
             "email_body_markdown": generated.email_body_markdown,
             "candidate_quotes": verified_quotes,
@@ -329,6 +386,7 @@ async def generate_content(req: GenerateRequest):
     except HTTPException as he:
         raise he
     except Exception as e:
+        print(f"Content generation error: {e}")
         raise HTTPException(status_code=500, detail=f"Content generation failed: {str(e)}")
 
 
@@ -336,7 +394,7 @@ async def generate_content(req: GenerateRequest):
 async def regenerate_quotes_endpoint(webinar_id: int):
     """
     On-demand quotes regeneration. Fetches webinar context, queries Gemini,
-    verifies quotes against transcript, saves to database, and returns results.
+    verifies quotes against transcript in a worker thread, saves to database, and returns results.
     """
     webinar = get_webinar(webinar_id)
     if not webinar:
@@ -353,15 +411,16 @@ async def regenerate_quotes_endpoint(webinar_id: int):
             clarification_answers=webinar["clarification_answers"] or []
         )
         
-        verified_quotes = []
-        for quote in raw_quotes:
-            res = verify_quote(quote, segments)
-            verified_quotes.append(res)
+        def _verify_all():
+            return [verify_quote(quote, segments) for quote in raw_quotes]
+
+        verified_quotes = await asyncio.to_thread(_verify_all)
             
-        # Update SQLite DB
+        # Update DB
         update_webinar(webinar_id, {"quotes": verified_quotes})
         return {"candidate_quotes": verified_quotes}
     except Exception as e:
+        print(f"Quotes regeneration error: {e}")
         raise HTTPException(status_code=500, detail=f"Quotes regeneration failed: {str(e)}")
 
 
@@ -369,7 +428,7 @@ async def regenerate_quotes_endpoint(webinar_id: int):
 async def regenerate_videos_endpoint(webinar_id: int):
     """
     On-demand video recommendations regeneration. Fetches webinar context,
-    queries Gemini, saves to database, and returns results.
+    queries Gemini, saves normalized recommendations to database, and returns results.
     """
     webinar = get_webinar(webinar_id)
     if not webinar:
@@ -386,16 +445,18 @@ async def regenerate_videos_endpoint(webinar_id: int):
             clarification_answers=webinar["clarification_answers"] or []
         )
         
-        video_recs = [rec.model_dump() for rec in raw_videos]
+        video_recs = [normalize_video_recommendation(rec) for rec in raw_videos]
         
-        # Update SQLite DB
+        # Update DB
         update_webinar(webinar_id, {"video_recommendations": video_recs})
         return {"video_recommendations": video_recs}
     except Exception as e:
+        print(f"Video recommendations regeneration error: {e}")
         raise HTTPException(status_code=500, detail=f"Video recommendations regeneration failed: {str(e)}")
 
 
 @app.post("/api/campaigns")
+@app.post("/api/campaigns/stage")
 async def create_campaign(req: CampaignCreateRequest):
     """
     Step 3: Compiles Markdown to HTML, creates the Listmonk campaign draft, and updates SQLite DB campaign_id.
@@ -403,9 +464,10 @@ async def create_campaign(req: CampaignCreateRequest):
     try:
         # Compile Markdown to HTML
         compiled_html = markdown.markdown(req.body_markdown, extensions=['extra', 'nl2br'])
+        camp_name = req.name or f"Webinar Campaign - {req.subject[:50]}"
         
         campaign = await listmonk_client.create_campaign(
-            name=req.name,
+            name=camp_name,
             subject=req.subject,
             list_ids=req.list_ids,
             body_content=compiled_html,
@@ -441,10 +503,11 @@ async def update_listmonk_campaign(campaign_id: int, req: CampaignCreateRequest)
     """
     try:
         compiled_html = markdown.markdown(req.body_markdown, extensions=['extra', 'nl2br'])
+        camp_name = req.name or f"Webinar Campaign - {req.subject[:50]}"
         
         campaign = await listmonk_client.update_campaign(
             campaign_id=campaign_id,
-            name=req.name,
+            name=camp_name,
             subject=req.subject,
             list_ids=req.list_ids,
             body_content=compiled_html,
@@ -474,7 +537,14 @@ async def test_campaign(campaign_id: int, req: TestCampaignRequest):
     Step 4: Sends test email of a campaign to specified email addresses.
     """
     try:
-        success = await listmonk_client.send_test(campaign_id, req.emails)
+        email_list = req.emails or []
+        if req.email and req.email not in email_list:
+            email_list.append(req.email)
+            
+        if not email_list:
+            raise HTTPException(status_code=400, detail="No test email addresses provided.")
+            
+        success = await listmonk_client.send_test(campaign_id, email_list)
         if not success:
             raise HTTPException(status_code=400, detail="Test send rejected by Listmonk.")
         return {"success": True}

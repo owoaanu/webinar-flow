@@ -28,7 +28,19 @@ const state = {
     // Autosave sync state
     isDirty: false,
     syncing: false,
-    pendingUpdates: {}
+    pendingUpdates: {},
+
+    // Quotes & Graphic Studio State
+    quotes: [],
+    selectedQuoteIndices: new Set(),
+    activeStudioQuoteIndex: 0,
+    quoteTemplateImg: null,
+    activeWebinar: null,
+    studioDraft: {
+        textAlign: 'center',
+        fontWeight: '500',
+        fontStyle: 'normal'
+    }
 };
 
 // UI Elements
@@ -109,7 +121,43 @@ const els = {
     backToClarifyBtn: document.getElementById('back-to-clarify-btn'),
     clarifyP1BackBtn: document.getElementById('clarify-p1-back-btn'),
     clarifyP1NextBtn: document.getElementById('clarify-p1-next-btn'),
-    clarifyP2BackBtn: document.getElementById('clarify-p2-back-btn')
+    clarifyP2BackBtn: document.getElementById('clarify-p2-back-btn'),
+
+    // Quotes Batch & Studio Elements
+    quotesBatchBar: document.getElementById('quotes-batch-bar'),
+    selectAllQuotesCheckbox: document.getElementById('select-all-quotes-checkbox'),
+    selectedQuotesBadge: document.getElementById('selected-quotes-badge'),
+    openStudioBatchBtn: document.getElementById('open-studio-batch-btn'),
+    downloadSelectedZipBtn: document.getElementById('download-selected-zip-btn'),
+    
+    // Quote Studio Modal Elements
+    quoteStudioModal: document.getElementById('quote-studio-modal'),
+    closeQuoteStudioBtn: document.getElementById('close-quote-studio-btn'),
+    studioCloseBottomBtn: document.getElementById('studio-close-bottom-btn'),
+    studioPrevQuoteBtn: document.getElementById('studio-prev-quote-btn'),
+    studioNextQuoteBtn: document.getElementById('studio-next-quote-btn'),
+    studioQuoteCounter: document.getElementById('studio-quote-counter'),
+    studioVerbatimTag: document.getElementById('studio-verbatim-tag'),
+    studioCanvas: document.getElementById('quote-studio-canvas'),
+    studioQuoteText: document.getElementById('studio-quote-text'),
+    quoteCharCount: document.getElementById('quote-char-count'),
+    studioFontsizeSlider: document.getElementById('studio-fontsize-slider'),
+    studioFontsizeVal: document.getElementById('studio-fontsize-val'),
+    studioAutofitBtn: document.getElementById('studio-autofit-btn'),
+    studioLineheightSlider: document.getElementById('studio-lineheight-slider'),
+    studioLineheightVal: document.getElementById('studio-lineheight-val'),
+    studioFontfamilySelect: document.getElementById('studio-fontfamily-select'),
+    studioEpisodeInput: document.getElementById('studio-episode-input'),
+    studioSeriesInput: document.getElementById('studio-series-input'),
+    studioTitleInput: document.getElementById('studio-title-input'),
+    studioResetBtn: document.getElementById('studio-reset-btn'),
+    studioSaveBtn: document.getElementById('studio-save-btn'),
+    studioDownloadPngBtn: document.getElementById('studio-download-png-btn'),
+    alignLeftBtn: document.getElementById('align-left-btn'),
+    alignCenterBtn: document.getElementById('align-center-btn'),
+    alignRightBtn: document.getElementById('align-right-btn'),
+    styleBoldBtn: document.getElementById('style-bold-btn'),
+    styleItalicBtn: document.getElementById('style-italic-btn')
 };
 
 // Autosave timing
@@ -488,6 +536,35 @@ function setupEventListeners() {
     if (els.sendTestBtn) els.sendTestBtn.addEventListener('click', triggerTestSend);
     if (els.approveSendBtn) els.approveSendBtn.addEventListener('click', triggerFinalCampaignSend);
 
+    // Quotes Batch Actions
+    if (els.selectAllQuotesCheckbox) els.selectAllQuotesCheckbox.addEventListener('change', toggleSelectAllQuotes);
+    if (els.openStudioBatchBtn) els.openStudioBatchBtn.addEventListener('click', openStudioForFirstSelected);
+    if (els.downloadSelectedZipBtn) els.downloadSelectedZipBtn.addEventListener('click', downloadSelectedQuotesZip);
+
+    // Quote Studio Modal Controls
+    if (els.closeQuoteStudioBtn) els.closeQuoteStudioBtn.addEventListener('click', closeQuoteStudio);
+    if (els.studioCloseBottomBtn) els.studioCloseBottomBtn.addEventListener('click', closeQuoteStudio);
+    if (els.studioPrevQuoteBtn) els.studioPrevQuoteBtn.addEventListener('click', () => navigateStudioQuote(-1));
+    if (els.studioNextQuoteBtn) els.studioNextQuoteBtn.addEventListener('click', () => navigateStudioQuote(1));
+
+    if (els.studioQuoteText) els.studioQuoteText.addEventListener('input', handleStudioTextChange);
+    if (els.studioFontsizeSlider) els.studioFontsizeSlider.addEventListener('input', handleStudioFontSizeChange);
+    if (els.studioLineheightSlider) els.studioLineheightSlider.addEventListener('input', handleStudioLineHeightChange);
+    if (els.studioFontfamilySelect) els.studioFontfamilySelect.addEventListener('change', handleStudioFontFamilyChange);
+    if (els.studioEpisodeInput) els.studioEpisodeInput.addEventListener('input', handleStudioMetaChange);
+    if (els.studioSeriesInput) els.studioSeriesInput.addEventListener('input', handleStudioMetaChange);
+    if (els.studioTitleInput) els.studioTitleInput.addEventListener('input', handleStudioMetaChange);
+
+    if (els.studioAutofitBtn) els.studioAutofitBtn.addEventListener('click', autoFitQuoteFontSize);
+    if (els.alignLeftBtn) els.alignLeftBtn.addEventListener('click', () => setStudioTextAlign('left'));
+    if (els.alignCenterBtn) els.alignCenterBtn.addEventListener('click', () => setStudioTextAlign('center'));
+    if (els.alignRightBtn) els.alignRightBtn.addEventListener('click', () => setStudioTextAlign('right'));
+    if (els.styleBoldBtn) els.styleBoldBtn.addEventListener('click', toggleStudioFontWeight);
+    if (els.styleItalicBtn) els.styleItalicBtn.addEventListener('click', toggleStudioFontStyle);
+    if (els.studioResetBtn) els.studioResetBtn.addEventListener('click', resetStudioQuoteFormatting);
+    if (els.studioSaveBtn) els.studioSaveBtn.addEventListener('click', saveQuoteChanges);
+    if (els.studioDownloadPngBtn) els.studioDownloadPngBtn.addEventListener('click', () => downloadSingleQuote(state.activeStudioQuoteIndex));
+
     // Live editor preview sync & validation
     if (els.emailSubjectInput) {
         els.emailSubjectInput.addEventListener('input', (e) => {
@@ -723,6 +800,7 @@ async function loadWebinarWorkspace(id) {
         const webinar = await res.json();
         
         state.activeWebinarId = webinar.id;
+        state.activeWebinar = webinar;
         state.transcriptText = webinar.transcript_text;
         state.campaignId = webinar.campaign_id;
         state.campaignStatus = webinar.campaign_status || 'draft';
@@ -1102,39 +1180,642 @@ function updateEmailPreview(markdownText) {
 // Render quotes list
 function renderQuotes(quotes) {
     els.quotesGrid.innerHTML = '';
+    state.quotes = quotes || [];
+    
+    if (!state.quotes || state.quotes.length === 0) {
+        if (els.quotesBatchBar) els.quotesBatchBar.style.display = 'none';
+        els.quotesGrid.innerHTML = '<p class="text-dimmed">No actionable quotes available.</p>';
+        return;
+    }
+    
+    if (els.quotesBatchBar) els.quotesBatchBar.style.display = 'block';
     
     let verbatimCount = 0;
     
-    quotes.forEach((q) => {
+    state.quotes.forEach((q, idx) => {
         if (q.verbatim) verbatimCount++;
         
+        const isSelected = state.selectedQuoteIndices.has(idx);
         const card = document.createElement('div');
-        card.className = 'quote-card card';
+        card.className = `quote-card card ${isSelected ? 'selected' : ''}`;
+        card.id = `quote-card-${idx}`;
         
         const badgeClass = q.verbatim ? 'badge-success' : 'badge-error';
         const badgeLabel = q.verbatim ? 'Verbatim' : 'Paraphrased';
         const badgeIcon = q.verbatim ? 'ti-circle-check' : 'ti-alert-triangle';
+        const displayText = q.custom_quote !== undefined ? q.custom_quote : q.quote;
         
         card.innerHTML = `
-            <p class="quote-text">"${q.quote}"</p>
-            <div class="quote-meta">
-                <span class="quote-time">
-                    <i class="ti ti-clock"></i>
-                    ${q.start_time && q.end_time ? `${q.start_time.split('.')[0]} - ${q.end_time.split('.')[0]}` : 'N/A'}
-                </span>
-                <div class="quote-validation">
+            <div class="quote-card-top-row">
+                <label class="flex items-center gap-2 cursor-pointer" title="Select quote for batch actions">
+                    <input type="checkbox" class="styled-checkbox quote-select-checkbox" data-index="${idx}" ${isSelected ? 'checked' : ''}>
+                    <span class="text-xs text-dimmed font-mono">#${idx + 1}</span>
+                </label>
+                <div class="flex items-center gap-2">
+                    <span class="quote-time">
+                        <i class="ti ti-clock"></i>
+                        ${q.start_time && q.end_time ? `${q.start_time.split('.')[0]} - ${q.end_time.split('.')[0]}` : 'N/A'}
+                    </span>
                     <span class="badge ${badgeClass}">
                         <i class="ti ${badgeIcon}"></i>
                         ${badgeLabel} (${q.score}%)
                     </span>
                 </div>
             </div>
+            
+            <p class="quote-text">"${displayText}"</p>
+            
+            <div class="quote-card-bottom-actions">
+                <button type="button" class="btn-secondary btn-small open-studio-btn" data-index="${idx}">
+                    <i class="ti ti-photo-edit"></i>
+                    <span>Design / Preview Graphic</span>
+                </button>
+                <button type="button" class="btn-icon quick-download-btn" data-index="${idx}" title="Quick Download PNG">
+                    <i class="ti ti-download"></i>
+                </button>
+            </div>
         `;
+        
+        // Attach checkbox listener
+        const checkbox = card.querySelector('.quote-select-checkbox');
+        checkbox.addEventListener('change', (e) => {
+            e.stopPropagation();
+            toggleQuoteSelection(idx, e.target.checked);
+        });
+        
+        // Attach studio button listener
+        const studioBtn = card.querySelector('.open-studio-btn');
+        studioBtn.addEventListener('click', () => openQuoteStudio(idx));
+        
+        // Attach quick download button listener
+        const downloadBtn = card.querySelector('.quick-download-btn');
+        downloadBtn.addEventListener('click', () => downloadSingleQuote(idx));
+        
         els.quotesGrid.appendChild(card);
     });
     
     els.verifiedQuotesCount.textContent = `${verbatimCount}/10 Verified Verbatim`;
     els.verifiedQuotesCount.className = verbatimCount === 10 ? 'badge badge-success' : 'badge badge-gold';
+    
+    updateBatchBarState();
+}
+
+// -------------------------------------------------------------
+// QUOTE TEMPLATE STUDIO & BATCH EXPORT
+// -------------------------------------------------------------
+
+function toggleQuoteSelection(index, isChecked) {
+    if (isChecked) {
+        state.selectedQuoteIndices.add(index);
+    } else {
+        state.selectedQuoteIndices.delete(index);
+    }
+    
+    const card = document.getElementById(`quote-card-${index}`);
+    if (card) {
+        if (isChecked) card.classList.add('selected');
+        else card.classList.remove('selected');
+    }
+    
+    updateBatchBarState();
+}
+
+function toggleSelectAllQuotes(e) {
+    const isChecked = e.target.checked;
+    state.selectedQuoteIndices.clear();
+    
+    if (isChecked && state.quotes) {
+        state.quotes.forEach((_, idx) => state.selectedQuoteIndices.add(idx));
+    }
+    
+    document.querySelectorAll('.quote-select-checkbox').forEach(cb => {
+        cb.checked = isChecked;
+        const card = cb.closest('.quote-card');
+        if (card) {
+            if (isChecked) card.classList.add('selected');
+            else card.classList.remove('selected');
+        }
+    });
+    
+    updateBatchBarState();
+}
+
+function updateBatchBarState() {
+    const count = state.selectedQuoteIndices.size;
+    const total = state.quotes.length;
+    
+    if (els.selectedQuotesBadge) {
+        els.selectedQuotesBadge.textContent = `${count} selected`;
+    }
+    
+    if (els.selectAllQuotesCheckbox) {
+        els.selectAllQuotesCheckbox.checked = count > 0 && count === total;
+        els.selectAllQuotesCheckbox.indeterminate = count > 0 && count < total;
+    }
+    
+    if (els.openStudioBatchBtn) {
+        els.openStudioBatchBtn.disabled = count === 0;
+    }
+    
+    if (els.downloadSelectedZipBtn) {
+        els.downloadSelectedZipBtn.disabled = count === 0;
+        els.downloadSelectedZipBtn.innerHTML = `
+            <i class="ti ti-file-zip"></i>
+            <span>Download Selected (${count}) as ZIP</span>
+        `;
+    }
+}
+
+function openStudioForFirstSelected() {
+    if (state.selectedQuoteIndices.size === 0) return;
+    const firstIdx = Array.from(state.selectedQuoteIndices).sort((a, b) => a - b)[0];
+    openQuoteStudio(firstIdx);
+}
+
+async function ensureTemplateImageLoaded() {
+    if (state.quoteTemplateImg && state.quoteTemplateImg.complete) {
+        return state.quoteTemplateImg;
+    }
+    return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => {
+            state.quoteTemplateImg = img;
+            resolve(img);
+        };
+        img.onerror = () => reject(new Error('Failed to load quote template image.'));
+        img.src = 'templates/quote_template_mrg1010_clean.png';
+    });
+}
+
+function getQuoteFormatting(index) {
+    const q = state.quotes[index] || {};
+    return {
+        quoteText: q.custom_quote !== undefined ? q.custom_quote : (q.quote || ''),
+        fontSize: q.font_size || 34,
+        textAlign: q.text_align || 'center',
+        fontWeight: q.font_weight || '500',
+        fontStyle: q.font_style || 'normal',
+        fontFamily: q.font_family || 'Montserrat',
+        lineHeight: q.line_height || 1.45,
+        episodeLabel: q.custom_episode || getFormattedEpisodeNumber(),
+        seriesCode: q.custom_series || 'MRG 1010',
+        title: q.custom_title || (state.activeWebinar?.title || "Don't Ignore Red Flags")
+    };
+}
+
+function getFormattedEpisodeNumber() {
+    const ep = state.activeWebinar?.episode_number || els.episodeNumber?.value || '07';
+    const cleanNum = ep.toString().replace(/[^0-9]/g, '');
+    const padded = cleanNum ? cleanNum.padStart(2, '0') : ep;
+    return `EPISODE ${padded}`;
+}
+
+function drawQuoteOnCanvas(ctx, quoteObj, options) {
+    const img = state.quoteTemplateImg;
+    if (!img) return;
+
+    // 1. Draw Template Background (1024x1024)
+    ctx.drawImage(img, 0, 0, 1024, 1024);
+
+    // 2. Draw Bottom Metadata (Episode label & Title)
+    const epLabel = (options.episodeLabel || getFormattedEpisodeNumber()).toUpperCase();
+    const epTitle = options.title || (state.activeWebinar?.title || "Don't Ignore Red Flags");
+
+    // Episode Tag in Purpose Gold
+    ctx.save();
+    ctx.font = '900 30px "Montserrat Black", Montserrat, sans-serif';
+    ctx.fillStyle = '#C5A059'; // Purpose Gold
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    if ('letterSpacing' in ctx) ctx.letterSpacing = '2px';
+    ctx.fillText(epLabel, 512, 856);
+    ctx.restore();
+
+    // Webinar Title in Clean White
+    ctx.save();
+    ctx.font = '600 34px Montserrat, sans-serif';
+    ctx.fillStyle = '#FFFFFF';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    
+    // Auto-fit title if it is longer than 680px
+    let titleFontSize = 34;
+    while (ctx.measureText(epTitle).width > 680 && titleFontSize > 18) {
+        titleFontSize -= 2;
+        ctx.font = `600 ${titleFontSize}px Montserrat, sans-serif`;
+    }
+    ctx.fillText(epTitle, 512, 902);
+    ctx.restore();
+
+    // 3. Draw Series Code (Top Right) if customized
+    const seriesCode = options.seriesCode || 'MRG 1010';
+    if (seriesCode && seriesCode !== 'MRG 1010') {
+        ctx.save();
+        ctx.fillStyle = '#0a2312';
+        ctx.fillRect(700, 70, 240, 60);
+        ctx.font = '600 34px Montserrat, sans-serif';
+        ctx.fillStyle = '#FFFFFF';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(seriesCode, 905, 100);
+        ctx.restore();
+    }
+
+    // 4. Draw Quote Text inside Speech Bubble
+    const text = (options.quoteText || '').trim();
+    if (!text) return;
+
+    const boxX = 180;
+    const boxWidth = 664;
+    const boxY = 300;
+    const boxHeight = 330;
+    const centerX = 512;
+
+    const fontSize = options.fontSize || 34;
+    const fontWeight = options.fontWeight || '500';
+    const fontStyle = options.fontStyle || 'normal';
+    const fontFamily = options.fontFamily || 'Montserrat';
+    const lineHeightRatio = options.lineHeight || 1.45;
+    const lineHeight = fontSize * lineHeightRatio;
+    const textAlign = options.textAlign || 'center';
+
+    ctx.save();
+    ctx.font = `${fontStyle} ${fontWeight} ${fontSize}px ${fontFamily}, sans-serif`;
+    ctx.fillStyle = '#1B3022';
+    ctx.textBaseline = 'top';
+
+    const lines = getWrappedLines(ctx, text, boxWidth);
+    const totalBlockHeight = lines.length * lineHeight;
+    const startY = boxY + Math.max(0, (boxHeight - totalBlockHeight) / 2);
+
+    lines.forEach((line, i) => {
+        const lineY = startY + i * lineHeight;
+        if (textAlign === 'center') {
+            ctx.textAlign = 'center';
+            ctx.fillText(line, centerX, lineY);
+        } else if (textAlign === 'right') {
+            ctx.textAlign = 'right';
+            ctx.fillText(line, boxX + boxWidth, lineY);
+        } else {
+            ctx.textAlign = 'left';
+            ctx.fillText(line, boxX, lineY);
+        }
+    });
+    ctx.restore();
+}
+
+function getWrappedLines(ctx, text, maxWidth) {
+    const paragraphs = text.split('\n');
+    const allLines = [];
+
+    paragraphs.forEach(paragraph => {
+        const words = paragraph.split(/\s+/);
+        let currentLine = '';
+
+        words.forEach(word => {
+            const testLine = currentLine ? `${currentLine} ${word}` : word;
+            const metrics = ctx.measureText(testLine);
+            if (metrics.width > maxWidth && currentLine) {
+                allLines.push(currentLine);
+                currentLine = word;
+            } else {
+                currentLine = testLine;
+            }
+        });
+        if (currentLine) {
+            allLines.push(currentLine);
+        }
+    });
+
+    return allLines;
+}
+
+async function openQuoteStudio(index) {
+    if (!state.quotes || index < 0 || index >= state.quotes.length) return;
+    state.activeStudioQuoteIndex = index;
+    
+    await ensureTemplateImageLoaded();
+    
+    const q = state.quotes[index];
+    const fmt = getQuoteFormatting(index);
+    
+    state.studioDraft.textAlign = fmt.textAlign;
+    state.studioDraft.fontWeight = fmt.fontWeight;
+    state.studioDraft.fontStyle = fmt.fontStyle;
+    
+    els.studioQuoteText.value = fmt.quoteText;
+    els.quoteCharCount.textContent = `${fmt.quoteText.length} chars`;
+    els.studioFontsizeSlider.value = fmt.fontSize;
+    els.studioFontsizeVal.textContent = `${fmt.fontSize}px`;
+    els.studioLineheightSlider.value = fmt.lineHeight;
+    els.studioLineheightVal.textContent = fmt.lineHeight.toFixed(2);
+    els.studioFontfamilySelect.value = fmt.fontFamily;
+    els.studioEpisodeInput.value = fmt.episodeLabel;
+    els.studioSeriesInput.value = fmt.seriesCode;
+    els.studioTitleInput.value = fmt.title;
+    
+    els.studioQuoteCounter.textContent = `Quote ${index + 1} / ${state.quotes.length}`;
+    if (q.verbatim) {
+        els.studioVerbatimTag.className = 'badge badge-success';
+        els.studioVerbatimTag.innerHTML = `<i class="ti ti-circle-check"></i> Verbatim (${q.score || 100}%)`;
+    } else {
+        els.studioVerbatimTag.className = 'badge badge-gold';
+        els.studioVerbatimTag.innerHTML = `<i class="ti ti-alert-triangle"></i> Paraphrased (${q.score || 0}%)`;
+    }
+    
+    updateStudioFormatButtons();
+    renderActiveStudioCanvas();
+    
+    els.quoteStudioModal.style.display = 'flex';
+}
+
+function closeQuoteStudio() {
+    applyCurrentInputsToActiveQuote();
+    els.quoteStudioModal.style.display = 'none';
+}
+
+function navigateStudioQuote(direction) {
+    applyCurrentInputsToActiveQuote();
+    const newIndex = state.activeStudioQuoteIndex + direction;
+    if (newIndex >= 0 && newIndex < state.quotes.length) {
+        openQuoteStudio(newIndex);
+    }
+}
+
+function applyCurrentInputsToActiveQuote() {
+    const idx = state.activeStudioQuoteIndex;
+    if (!state.quotes || !state.quotes[idx]) return;
+    
+    state.quotes[idx].custom_quote = els.studioQuoteText.value;
+    state.quotes[idx].font_size = parseInt(els.studioFontsizeSlider.value, 10);
+    state.quotes[idx].line_height = parseFloat(els.studioLineheightSlider.value);
+    state.quotes[idx].font_family = els.studioFontfamilySelect.value;
+    state.quotes[idx].text_align = state.studioDraft.textAlign;
+    state.quotes[idx].font_weight = state.studioDraft.fontWeight;
+    state.quotes[idx].font_style = state.studioDraft.fontStyle;
+    state.quotes[idx].custom_episode = els.studioEpisodeInput.value;
+    state.quotes[idx].custom_series = els.studioSeriesInput.value;
+    state.quotes[idx].custom_title = els.studioTitleInput.value;
+}
+
+function renderActiveStudioCanvas() {
+    if (!els.studioCanvas) return;
+    const ctx = els.studioCanvas.getContext('2d');
+    const quote = state.quotes[state.activeStudioQuoteIndex];
+    if (!quote) return;
+    
+    const options = {
+        quoteText: els.studioQuoteText.value,
+        fontSize: parseInt(els.studioFontsizeSlider.value, 10),
+        textAlign: state.studioDraft.textAlign,
+        fontWeight: state.studioDraft.fontWeight,
+        fontStyle: state.studioDraft.fontStyle,
+        fontFamily: els.studioFontfamilySelect.value,
+        lineHeight: parseFloat(els.studioLineheightSlider.value),
+        episodeLabel: els.studioEpisodeInput.value,
+        seriesCode: els.studioSeriesInput.value,
+        title: els.studioTitleInput.value
+    };
+    
+    drawQuoteOnCanvas(ctx, quote, options);
+}
+
+function handleStudioTextChange() {
+    els.quoteCharCount.textContent = `${els.studioQuoteText.value.length} chars`;
+    renderActiveStudioCanvas();
+}
+
+function handleStudioFontSizeChange() {
+    els.studioFontsizeVal.textContent = `${els.studioFontsizeSlider.value}px`;
+    renderActiveStudioCanvas();
+}
+
+function handleStudioLineHeightChange() {
+    els.studioLineheightVal.textContent = parseFloat(els.studioLineheightSlider.value).toFixed(2);
+    renderActiveStudioCanvas();
+}
+
+function handleStudioFontFamilyChange() {
+    renderActiveStudioCanvas();
+}
+
+function handleStudioMetaChange() {
+    renderActiveStudioCanvas();
+}
+
+function setStudioTextAlign(align) {
+    state.studioDraft.textAlign = align;
+    updateStudioFormatButtons();
+    renderActiveStudioCanvas();
+}
+
+function toggleStudioFontWeight() {
+    state.studioDraft.fontWeight = state.studioDraft.fontWeight === '600' ? '500' : '600';
+    updateStudioFormatButtons();
+    renderActiveStudioCanvas();
+}
+
+function toggleStudioFontStyle() {
+    state.studioDraft.fontStyle = state.studioDraft.fontStyle === 'italic' ? 'normal' : 'italic';
+    updateStudioFormatButtons();
+    renderActiveStudioCanvas();
+}
+
+function updateStudioFormatButtons() {
+    if (els.alignLeftBtn) els.alignLeftBtn.classList.toggle('active', state.studioDraft.textAlign === 'left');
+    if (els.alignCenterBtn) els.alignCenterBtn.classList.toggle('active', state.studioDraft.textAlign === 'center');
+    if (els.alignRightBtn) els.alignRightBtn.classList.toggle('active', state.studioDraft.textAlign === 'right');
+    if (els.styleBoldBtn) els.styleBoldBtn.classList.toggle('active', state.studioDraft.fontWeight === '600');
+    if (els.styleItalicBtn) els.styleItalicBtn.classList.toggle('active', state.studioDraft.fontStyle === 'italic');
+}
+
+function autoFitQuoteFontSize() {
+    const qIdx = state.activeStudioQuoteIndex;
+    const quote = state.quotes[qIdx];
+    if (!quote) return;
+    
+    const text = els.studioQuoteText.value.trim() || quote.custom_quote || quote.quote || '';
+    const boxWidth = 664;
+    const boxHeight = 310;
+    
+    const canvas = els.studioCanvas;
+    const ctx = canvas.getContext('2d');
+    
+    const fontWeight = state.studioDraft.fontWeight;
+    const fontStyle = state.studioDraft.fontStyle;
+    const fontFamily = els.studioFontfamilySelect.value;
+    const lineHeightRatio = parseFloat(els.studioLineheightSlider.value) || 1.45;
+    
+    let optimalSize = 22;
+    for (let testSize = 48; testSize >= 22; testSize -= 1) {
+        ctx.font = `${fontStyle} ${fontWeight} ${testSize}px ${fontFamily}, sans-serif`;
+        const lines = getWrappedLines(ctx, text, boxWidth);
+        const totalHeight = lines.length * (testSize * lineHeightRatio);
+        if (totalHeight <= boxHeight) {
+            optimalSize = testSize;
+            break;
+        }
+    }
+    
+    els.studioFontsizeSlider.value = optimalSize;
+    els.studioFontsizeVal.textContent = `${optimalSize}px`;
+    renderActiveStudioCanvas();
+    showNotify('info', 'Auto-Fit Applied', `Calculated optimal size: ${optimalSize}px`);
+}
+
+function resetStudioQuoteFormatting() {
+    const idx = state.activeStudioQuoteIndex;
+    const q = state.quotes[idx];
+    if (!q) return;
+    
+    els.studioQuoteText.value = q.quote || '';
+    els.quoteCharCount.textContent = `${els.studioQuoteText.value.length} chars`;
+    els.studioFontsizeSlider.value = 34;
+    els.studioFontsizeVal.textContent = '34px';
+    els.studioLineheightSlider.value = 1.45;
+    els.studioLineheightVal.textContent = '1.45';
+    els.studioFontfamilySelect.value = 'Montserrat';
+    els.studioEpisodeInput.value = getFormattedEpisodeNumber();
+    els.studioSeriesInput.value = 'MRG 1010';
+    els.studioTitleInput.value = state.activeWebinar?.title || "Don't Ignore Red Flags";
+    
+    state.studioDraft.textAlign = 'center';
+    state.studioDraft.fontWeight = '500';
+    state.studioDraft.fontStyle = 'normal';
+    
+    updateStudioFormatButtons();
+    renderActiveStudioCanvas();
+    showNotify('info', 'Reset Complete', 'Formatting reset to default brand settings.');
+}
+
+async function saveQuoteChanges() {
+    if (!state.activeWebinarId) return;
+    
+    applyCurrentInputsToActiveQuote();
+    
+    showSpinner("Saving quote customizations...");
+    try {
+        const res = await fetch(`/api/webinars/${state.activeWebinarId}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ quotes: state.quotes })
+        });
+        if (!res.ok) throw new Error("Failed to save quotes to database.");
+        
+        showNotify('success', 'Quotes Saved', 'All quote edits and typography formatting saved.');
+        renderQuotes(state.quotes);
+    } catch (err) {
+        console.error('Save quote error:', err);
+        showNotify('error', 'Save Failed', err.message);
+    } finally {
+        hideSpinner();
+    }
+}
+
+async function downloadSingleQuote(index) {
+    try {
+        const quote = state.quotes[index];
+        if (!quote) return;
+        
+        // If studio is currently open for this quote, capture active inputs
+        if (state.activeStudioQuoteIndex === index && els.quoteStudioModal.style.display === 'flex') {
+            applyCurrentInputsToActiveQuote();
+        }
+        
+        showSpinner("Generating high-resolution quote graphic...");
+        const offscreenCanvas = document.createElement('canvas');
+        offscreenCanvas.width = 1024;
+        offscreenCanvas.height = 1024;
+        const ctx = offscreenCanvas.getContext('2d');
+        
+        await ensureTemplateImageLoaded();
+        drawQuoteOnCanvas(ctx, quote, getQuoteFormatting(index));
+        
+        const blob = await new Promise(resolve => offscreenCanvas.toBlob(resolve, 'image/png'));
+        const epNum = state.activeWebinar?.episode_number || '01';
+        const cleanTitle = (state.activeWebinar?.title || 'Webinar')
+            .replace(/[^a-zA-Z0-9]/g, '_')
+            .substring(0, 20);
+        const filename = `MRG1010_EP${epNum}_Quote_${index + 1}_${cleanTitle}.png`;
+        
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        
+        showNotify('success', 'Download Complete', `Quote #${index + 1} graphic downloaded.`);
+    } catch (err) {
+        console.error('Download single quote error:', err);
+        showNotify('error', 'Download Failed', err.message);
+    } finally {
+        hideSpinner();
+    }
+}
+
+async function downloadSelectedQuotesZip() {
+    if (state.selectedQuoteIndices.size === 0) {
+        showNotify('warning', 'No Quotes Selected', 'Please select at least one quote to download.');
+        return;
+    }
+    
+    if (typeof JSZip === 'undefined') {
+        showNotify('error', 'Zip Library Error', 'JSZip library failed to load. Please check your internet connection.');
+        return;
+    }
+    
+    showSpinner(`Rendering ${state.selectedQuoteIndices.size} quote graphics...`);
+    try {
+        const zip = new JSZip();
+        const offscreenCanvas = document.createElement('canvas');
+        offscreenCanvas.width = 1024;
+        offscreenCanvas.height = 1024;
+        const ctx = offscreenCanvas.getContext('2d');
+        
+        await ensureTemplateImageLoaded();
+        
+        const selectedIndices = Array.from(state.selectedQuoteIndices).sort((a, b) => a - b);
+        const epNum = state.activeWebinar?.episode_number || '01';
+        const cleanTitle = (state.activeWebinar?.title || 'Webinar')
+            .replace(/[^a-zA-Z0-9]/g, '_')
+            .substring(0, 20);
+        
+        for (const idx of selectedIndices) {
+            const quote = state.quotes[idx];
+            if (!quote) continue;
+            
+            ctx.clearRect(0, 0, 1024, 1024);
+            drawQuoteOnCanvas(ctx, quote, getQuoteFormatting(idx));
+            
+            const blob = await new Promise(resolve => offscreenCanvas.toBlob(resolve, 'image/png'));
+            const filename = `MRG1010_EP${epNum}_Quote_${idx + 1}_${cleanTitle}.png`;
+            zip.file(filename, blob);
+        }
+        
+        hideSpinner();
+        showSpinner("Packaging ZIP archive...");
+        const zipBlob = await zip.generateAsync({ type: 'blob' });
+        
+        const url = URL.createObjectURL(zipBlob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `MRG1010_EP${epNum}_Quotes_Bundle.zip`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        
+        showNotify('success', 'ZIP Downloaded', `Successfully downloaded ${selectedIndices.length} quote graphics.`);
+    } catch (err) {
+        console.error('Batch download error:', err);
+        showNotify('error', 'Download Failed', err.message || 'Could not generate quote graphics ZIP.');
+    } finally {
+        hideSpinner();
+    }
 }
 
 // Render short-form videos list
